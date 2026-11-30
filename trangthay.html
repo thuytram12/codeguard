@@ -49,6 +49,15 @@
   .dai b.ip { font-size: 18px; color: var(--chinh); letter-spacing: .5px; }
   .dai input { font: inherit; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--vien);
                background: var(--the); color: var(--chu); width: 340px; max-width: 100%; }
+  .net { background: var(--the); border: 1px solid var(--vien); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px;
+         display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; }
+  .net.chay { border-color: var(--xanh); background: var(--xanh-nhat); }
+  .net.loi { border-color: var(--do); background: var(--do-nhat); }
+  .net .tieu { font-weight: 700; }
+  .net .phu { color: var(--phu); }
+  .net .url { font-size: 17px; font-weight: 800; color: var(--chinh); word-break: break-all; }
+  .net .tb { color: var(--phu); font-size: 13px; flex-basis: 100%; }
+  .net .tb:empty { display: none; }
   .so { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
   .o { background: var(--the); border: 1px solid var(--vien); border-radius: 10px; padding: 10px 14px; }
   .o .n { font-size: 26px; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -137,6 +146,17 @@
     <button id="nutMaMoi" title="Tạo lại toàn bộ mã vào bài (chỉ khi không trong giờ thi)">Tạo mã mới</button>
   </div>
 
+  <div class="net" id="khungNet">
+    <span class="tieu">🌐 Chế độ Internet</span>
+    <span class="phu" id="netMoTa">Cho học sinh ở mạng khác (ví dụ ở nhà) kết nối qua Internet.</span>
+    <span class="url" id="netUrl"></span>
+    <span class="gian"></span>
+    <button id="nutChep" hidden>📋 Chép tin nhắn gửi Zalo</button>
+    <a class="nut" id="nutGoiNet" href="/taive/GiamSat.zip?mang=internet" hidden>⬇ Gói cho học sinh (Internet)</a>
+    <button class="chinh" id="nutNet">Bật chế độ Internet</button>
+    <div class="tb" id="netTB"></div>
+  </div>
+
   <div class="so">
     <div class="o"><div class="n" id="sTong">0</div><div class="l">Học sinh trong danh sách</div></div>
     <div class="o xanh"><div class="n" id="sDangLam">0</div><div class="l">Đang làm bài bình thường</div></div>
@@ -194,6 +214,7 @@ const TT = { dang_lam: 'Đang làm', vi_pham: 'ĐANG VI PHẠM', mat_tin_hieu: '
 const BUOI = { cho: 'Chờ bắt đầu', dang_thi: 'Đang thi', ket_thuc: 'Đã kết thúc' };
 const LOAI = { vao: 'Vào bài', vi_pham: 'VI PHẠM', mat_tin_hieu: 'Mất tín hiệu', co_tin_hieu: 'Có tín hiệu lại',
                tat: 'Tự đóng giám sát', canh_bao: 'Cảnh báo', he_thong: 'Thông tin' };
+let netUrl = '';
 let duLieu = null, lechGio = 0, daBietSuKien = null, dangXem = null, linkDangSua = false;
 
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
@@ -249,6 +270,22 @@ function ve() {
   $('ip').textContent = ip ? ip.join('  hoặc  ') : 'chưa nối mạng';
   $('linkTai').textContent = ip ? 'http://' + ip[0] + ':' + d.cong : '—';
   if (!linkDangSua) $('link').value = b.link || '';
+
+  // Chế độ Internet
+  const n = d.internet || {};
+  const dangBat = ['tai', 'dang_bat', 'chay', 'loi'].includes(n.trang_thai);
+  $('khungNet').className = 'net ' + (n.trang_thai === 'chay' ? 'chay' : n.trang_thai === 'loi' ? 'loi' : '');
+  $('nutNet').textContent = dangBat ? 'Tắt chế độ Internet' : 'Bật chế độ Internet';
+  $('nutNet').className = dangBat ? '' : 'chinh';
+  const coUrl = n.trang_thai === 'chay' && n.url;
+  $('netUrl').textContent = coUrl ? n.url : '';
+  $('netMoTa').textContent = coUrl ? 'Học sinh nhập địa chỉ:' :
+    ({ tai: 'Đang tải chương trình…', dang_bat: 'Đang mở đường hầm…', loi: 'Có lỗi' }[n.trang_thai]
+     || 'Cho học sinh ở mạng khác (ví dụ ở nhà) kết nối qua Internet.');
+  $('nutChep').hidden = !coUrl;
+  $('nutGoiNet').hidden = !coUrl;
+  $('netTB').textContent = n.thong_bao || '';
+  netUrl = coUrl ? n.url : '';
 
   // Số liệu
   const hs = d.hoc_sinh;
@@ -365,6 +402,20 @@ $('nutQuyDinh').onclick = async () => {
 $('nutMaMoi').onclick = async () => {
   if (!confirm('Tạo lại TOÀN BỘ mã vào bài?\nMã cũ sẽ không dùng được nữa, thầy phải in và phát lại.')) return;
   try { await goi('/api/taomamoi'); thongBao('Đã tạo mã mới. Bấm "In mã vào bài" để in.'); } catch (e) { alert(e.message); }
+};
+$('nutNet').onclick = async () => {
+  const bat = $('nutNet').textContent.startsWith('Bật');
+  if (!bat && !confirm('Tắt chế độ Internet?\nHọc sinh ở mạng khác sẽ mất kết nối. Lần bật sau địa chỉ sẽ đổi.')) return;
+  try { await goi('/api/internet', { bat }); thongBao(bat ? 'Đang bật chế độ Internet… chờ khoảng 10–30 giây.' : 'Đã tắt chế độ Internet.'); taiTongQuan(); }
+  catch (e) { alert(e.message); }
+};
+$('nutChep').onclick = async () => {
+  const tin = 'Địa chỉ máy thầy cho buổi thi: ' + netUrl + '\n' +
+    '- Chưa có chương trình giám sát: mở Chrome, vào địa chỉ trên, bấm "Tải GiamSat.zip", giải nén rồi bấm đúp "Chay giam sat".\n' +
+    '- Đã có chương trình: mở "Chay giam sat", dán địa chỉ trên vào ô địa chỉ rồi bấm Kết nối.\n' +
+    '- Nhập mã vào bài thầy đã phát.';
+  try { await navigator.clipboard.writeText(tin); thongBao('Đã chép tin nhắn. Mở Zalo và dán (Ctrl+V).'); }
+  catch (e) { prompt('Chép đoạn này gửi học sinh:', tin); }
 };
 $('tim').addEventListener('input', () => duLieu && ve());
 $('xepVP').addEventListener('change', () => duLieu && ve());

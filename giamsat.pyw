@@ -6,7 +6,7 @@ CodeGuard – chương trình GIÁM SÁT chạy trên MÁY HỌC SINH.
 Cách chạy: bấm đúp file này (hoặc mở bằng IDLE rồi bấm F5).
 Chỉ dùng thư viện có sẵn của Python, không cần cài thêm gì.
 """
-MAY_CHU = ''   # Địa chỉ máy thầy, ví dụ '192.168.1.5:8765'. Để trống: tự tìm trong mạng LAN.
+MAY_CHU = ''   # Địa chỉ máy thầy, ví dụ '192.168.1.5:8765' hoặc 'https://abc.trycloudflare.com'. Để trống: tự tìm.
 
 import fnmatch
 import getpass
@@ -23,7 +23,7 @@ import urllib.error
 import urllib.request
 import webbrowser
 
-PHIEN_BAN = '1.0'
+PHIEN_BAN = '1.1'
 CONG_MAC_DINH = 8765
 CONG_TIM = 8766
 LA_WINDOWS = sys.platform == 'win32'
@@ -184,14 +184,21 @@ def ma_bam_cua_minh():
 
 
 def chuan_hoa_dia_chi(s):
-    s = (s or '').strip()
+    """'192.168.1.5' -> 'http://192.168.1.5:8765';  'abc.trycloudflare.com' -> 'https://abc.trycloudflare.com'."""
+    s = (s or '').strip().strip('/')
+    giao_thuc = ''
     for tien_to in ('http://', 'https://'):
         if s.lower().startswith(tien_to):
-            s = s[len(tien_to):]
-    s = s.split('/')[0]
-    if s and ':' not in s:
+            giao_thuc, s = tien_to, s[len(tien_to):]
+    s = s.split('/')[0].strip()
+    if not s:
+        return ''
+    if not giao_thuc:
+        la_ip = s.split(':')[0].replace('.', '').isdigit() or s.split(':')[0] == 'localhost'
+        giao_thuc = 'http://' if (la_ip or ':' in s) else 'https://'
+    if giao_thuc == 'http://' and ':' not in s:
         s += ':%d' % CONG_MAC_DINH
-    return s
+    return giao_thuc + s
 
 
 def tim_may_thay(thoi_gian=3.0):
@@ -228,7 +235,7 @@ def tim_may_thay(thoi_gian=3.0):
                 du_lieu, (ip, _) = s.recvfrom(1024)
                 tl = json.loads(du_lieu.decode())
                 if tl.get('codeguard'):
-                    return '%s:%d' % (ip, int(tl.get('cong', CONG_MAC_DINH)))
+                    return 'http://%s:%d' % (ip, int(tl.get('cong', CONG_MAC_DINH)))
             except (socket.timeout, ValueError, OSError):
                 pass
         return ''
@@ -287,7 +294,7 @@ class GiamSat:
 
     # ---- mạng ----
     def goi(self, duong, du_lieu=None, thoi_gian=6):
-        url = 'http://%s%s' % (self.may_chu, duong)
+        url = chuan_hoa_dia_chi(self.may_chu) + duong
         try:
             if du_lieu is None:
                 req = urllib.request.Request(url)
@@ -302,7 +309,10 @@ class GiamSat:
     def tai_danh_sach(self):
         return self.goi('/api/danhsach')
 
-    def vao(self, ten, ma):
+    def kiem_tra_ma(self, ma):
+        return self.goi('/api/kiemtrama', {'ma': ma})
+
+    def vao(self, ma, ten=''):
         kq = self.goi('/api/vao', {
             'ten': ten, 'ma': ma, 'may': socket.gethostname(),
             'nguoi_dung': self._nguoi_dung(), 'he_dieu_hanh': platform.platform(),
@@ -501,7 +511,7 @@ def chay_giao_dien():
     f1 = khung_moi('ket_noi')
     ttk.Label(f1, text='Kết nối máy thầy', style='Tieude.TLabel').pack(anchor='w')
     ttk.Label(f1, text='Phiên bản %s' % PHIEN_BAN, style='Phu.TLabel').pack(anchor='w', pady=(0, 14))
-    ttk.Label(f1, text='Địa chỉ máy thầy (thầy ghi trên bảng):').pack(anchor='w')
+    ttk.Label(f1, text='Địa chỉ máy thầy (thầy gửi qua Zalo hoặc ghi trên bảng):').pack(anchor='w')
     bien_dc = tk.StringVar()
     o_dc = ttk.Entry(f1, textvariable=bien_dc, font=('Segoe UI', 13))
     o_dc.pack(fill='x', pady=(4, 10))
@@ -519,13 +529,9 @@ def chay_giao_dien():
     ttk.Label(f2, text='Vào làm bài', style='Tieude.TLabel').pack(anchor='w')
     nhan_may = ttk.Label(f2, text='', style='Phu.TLabel')
     nhan_may.pack(anchor='w', pady=(0, 14))
-    ttk.Label(f2, text='Chọn tên của em:').pack(anchor='w')
-    bien_ten = tk.StringVar()
-    o_ten = ttk.Combobox(f2, textvariable=bien_ten, state='readonly', font=('Segoe UI', 12))
-    o_ten.pack(fill='x', pady=(4, 12))
-    ttk.Label(f2, text='Mã vào bài (thầy phát):').pack(anchor='w')
+    ttk.Label(f2, text='Mã vào bài của em (thầy phát, 6 chữ số):').pack(anchor='w')
     bien_ma = tk.StringVar()
-    o_ma = ttk.Entry(f2, textvariable=bien_ma, show='•', font=('Segoe UI', 13))
+    o_ma = ttk.Entry(f2, textvariable=bien_ma, font=('Segoe UI', 16))
     o_ma.pack(fill='x', pady=(4, 14))
     nut_vao = ttk.Button(f2, text='Vào làm bài', style='Lon.TButton')
     nut_vao.pack(fill='x')
@@ -533,6 +539,19 @@ def chay_giao_dien():
     tb2.pack(anchor='w', pady=10)
     nut_doi = ttk.Button(f2, text='Đổi máy thầy')
     nut_doi.pack(anchor='w')
+
+    # ---------- 2b. Xác nhận tên ----------
+    f2b = khung_moi('xac_nhan')
+    ttk.Label(f2b, text='Xác nhận', style='Tieude.TLabel').pack(anchor='w', pady=(0, 14))
+    ttk.Label(f2b, text='Mã vừa nhập là của:').pack(anchor='w')
+    nhan_xn = tk.Label(f2b, text='', font=('Segoe UI', 18, 'bold'), fg=MAU['chinh'], bg=MAU['nen'],
+                       anchor='w', justify='left', wraplength=W)
+    nhan_xn.pack(fill='x', pady=(6, 4))
+    ttk.Label(f2b, text='Đây có đúng là em không?').pack(anchor='w', pady=(0, 14))
+    nut_dung = ttk.Button(f2b, text='✔  Đúng, vào làm bài', style='Lon.TButton')
+    nut_dung.pack(fill='x', pady=(0, 8))
+    nut_sai = ttk.Button(f2b, text='✖  Không phải em – nhập lại mã')
+    nut_sai.pack(fill='x')
 
     # ---------- 3. Đang thi ----------
     f3 = khung_moi('dang_thi')
@@ -619,7 +638,7 @@ def chay_giao_dien():
             goc.after(0, lambda: xong(kq, loi_))
         threading.Thread(target=lam, daemon=True).start()
 
-    def ket_noi(dia_chi=None):
+    def ket_noi(dia_chi=None, khi_loi=None):
         dc = chuan_hoa_dia_chi(dia_chi if dia_chi is not None else bien_dc.get())
         if not dc:
             tb1.config(text='Em nhập địa chỉ máy thầy, hoặc bấm "Tự tìm máy thầy".', foreground=MAU['do'])
@@ -632,15 +651,17 @@ def chay_giao_dien():
         def xong(kq, loi_):
             nut_kn.state(['!disabled'])
             if loi_ or not kq or not kq.get('ok'):
-                tb1.config(text='Không kết nối được máy thầy (%s).\nEm kiểm tra lại địa chỉ, mạng, hoặc báo thầy.'
-                           % (loi_ or 'không rõ'), foreground=MAU['do'])
+                if khi_loi:
+                    khi_loi()
+                    return
+                tb1.config(text='Không kết nối được máy thầy (%s).\nĐịa chỉ có thể đã đổi: em nhập địa chỉ mới thầy gửi, '
+                                'kiểm tra mạng, hoặc báo thầy.' % (loi_ or 'không rõ'), foreground=MAU['do'])
                 return
             try:
                 with open(FILE_NHO_MAY_CHU, 'w', encoding='utf-8') as f:
                     f.write(dc)
             except OSError:
                 pass
-            o_ten['values'] = kq.get('ten', [])
             nhan_may.config(text='Máy thầy: %s' % dc)
             tb2.config(text='')
             hien_khung('dang_nhap')
@@ -657,29 +678,43 @@ def chay_giao_dien():
             if dc:
                 ket_noi(dc)
             else:
-                tb1.config(text='Không tự tìm được máy thầy. Em gõ địa chỉ thầy ghi trên bảng (ví dụ 192.168.1.5).',
+                tb1.config(text='Không tự tìm được máy thầy. Em gõ (hoặc dán) địa chỉ thầy gửi, ví dụ '
+                                'abc-xyz.trycloudflare.com hoặc 192.168.1.5, rồi bấm Kết nối.',
                            foreground=MAU['do'])
         chay_nen(tim_may_thay, xong)
 
     def vao_bai(event=None):
-        ten = bien_ten.get()
-        ma = bien_ma.get().strip()
-        if not ten:
-            tb2.config(text='Em chưa chọn tên.')
-            return
+        ma = ''.join(bien_ma.get().split())
         if not ma:
-            tb2.config(text='Em chưa nhập mã vào bài.')
+            tb2.config(text='Em chưa nhập mã vào bài.', foreground=MAU['do'])
             return
-        tb2.config(text='Đang vào…', foreground=MAU['phu'])
+        tb2.config(text='Đang kiểm tra mã…', foreground=MAU['phu'])
         nut_vao.state(['disabled'])
+
+        def da_kiem_tra(kq, loi_):
+            if loi_ or not kq.get('ok'):
+                nut_vao.state(['!disabled'])
+                tb2.config(text=('Lỗi kết nối: %s. Em bấm lại.' % loi_) if loi_ else kq.get('loi', 'Sai mã.'),
+                           foreground=MAU['do'])
+                return
+            ten = kq.get('ten', '')
+            nut_vao.state(['!disabled'])
+            tb2.config(text='')
+            nhan_xn.config(text=ten)
+            cho_xac_nhan['ma'], cho_xac_nhan['ten'] = ma, ten
+            hien_khung('xac_nhan')
+            nut_dung.focus_set()
 
         def xong(kq, loi_):
             nut_vao.state(['!disabled'])
+            nut_dung.state(['!disabled'])
             tb2.config(foreground=MAU['do'])
             if loi_:
+                hien_khung('dang_nhap')
                 tb2.config(text='Lỗi kết nối: %s. Em bấm lại.' % loi_)
                 return
             if not kq.get('ok'):
+                hien_khung('dang_nhap')
                 tb2.config(text=kq.get('loi', 'Không vào được.'))
                 return
             bien_ma.set('')
@@ -688,7 +723,24 @@ def chay_giao_dien():
             gs.chay()
             if gs.link and gs.buoi == 'dang_thi':
                 mo_chrome(gs.link)
-        chay_nen(lambda: gs.vao(ten, ma), xong)
+        chay_nen(lambda: gs.kiem_tra_ma(ma), da_kiem_tra)
+        vao_bai.xong = xong
+
+    cho_xac_nhan = {'ma': '', 'ten': ''}
+
+    def xac_nhan_dung():
+        nut_dung.state(['disabled'])
+        ma, ten = cho_xac_nhan['ma'], cho_xac_nhan['ten']
+        chay_nen(lambda: gs.vao(ma, ten), vao_bai.xong)
+
+    def xac_nhan_sai():
+        bien_ma.set('')
+        tb2.config(text='Em kiểm tra lại mã của mình rồi nhập lại.', foreground=MAU['do'])
+        hien_khung('dang_nhap')
+        o_ma.focus_set()
+
+    nut_dung.config(command=xac_nhan_dung)
+    nut_sai.config(command=xac_nhan_sai)
 
     nut_kn.config(command=ket_noi)
     nut_tim.config(command=tu_tim)
@@ -782,20 +834,29 @@ def chay_giao_dien():
 
     goc.protocol('WM_DELETE_WINDOW', khi_dong)
 
-    # Địa chỉ máy thầy: ghi sẵn trong file > lần trước > tự tìm
-    dc = MAY_CHU
-    if not dc:
-        try:
-            with open(FILE_NHO_MAY_CHU, encoding='utf-8') as f:
-                dc = f.read().strip()
-        except OSError:
-            dc = ''
+    # Địa chỉ máy thầy: thử lần lượt địa chỉ ghi sẵn > địa chỉ lần trước > tự tìm trong mạng LAN
+    ung_vien = []
+    for dc in (MAY_CHU, ):
+        if dc:
+            ung_vien.append(chuan_hoa_dia_chi(dc))
+    try:
+        with open(FILE_NHO_MAY_CHU, encoding='utf-8') as f:
+            dc = chuan_hoa_dia_chi(f.read())
+            if dc and dc not in ung_vien:
+                ung_vien.append(dc)
+    except OSError:
+        pass
+
+    def thu_tiep():
+        if ung_vien:
+            dc = ung_vien.pop(0)
+            bien_dc.set(dc)
+            ket_noi(dc, khi_loi=thu_tiep)
+        else:
+            tu_tim()
+
     hien_khung('ket_noi')
-    if dc:
-        bien_dc.set(dc)
-        goc.after(200, lambda: ket_noi(dc))
-    else:
-        goc.after(200, tu_tim)
+    goc.after(200, thu_tiep)
     goc.after(400, cap_nhat)
     goc.mainloop()
 

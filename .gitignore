@@ -2,3 +2,5 @@ trangthai.json
 *.tam
 ketqua/
 __pycache__/
+caidat.json
+cloudflared.exe

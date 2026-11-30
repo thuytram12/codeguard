@@ -16,14 +16,17 @@ import io
 import json
 import os
 import random
+import re
 import secrets
 import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
 import webbrowser
 import zipfile
+import urllib.request
 from collections import Counter
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
@@ -31,13 +34,13 @@ from urllib.parse import parse_qs, urlparse
 # ----------------------------------------------------------------------------
 # Cấu hình
 # ----------------------------------------------------------------------------
-PHIEN_BAN = '1.0'
+PHIEN_BAN = '1.1'
 CONG_WEB = 8765            # cổng học sinh kết nối tới
 CONG_TIM = 8766            # cổng UDP để máy học sinh tự tìm máy thầy
 GIAY_MAT_TIN_HIEU = 10     # quá số giây này không nhận tín hiệu => "mất tín hiệu"
 CHU_KY_GUI = 2             # máy học sinh gửi tín hiệu mỗi bao nhiêu giây
-SO_LAN_SAI_MA = 5          # sai mã quá số lần này thì khoá tạm
-GIAY_KHOA_SAI_MA = 60
+SO_LAN_SAI_MA = 5          # một máy nhập sai mã quá số lần này thì bị khoá tạm
+GIAY_KHOA_SAI_MA = 180
 
 THU_MUC = os.path.dirname(os.path.abspath(__file__))
 FILE_DANH_SACH = os.path.join(THU_MUC, 'danhsach.txt')
@@ -45,6 +48,8 @@ FILE_QUY_DINH = os.path.join(THU_MUC, 'quydinh.json')
 FILE_TRANG_THAI = os.path.join(THU_MUC, 'trangthai.json')
 FILE_GIAM_SAT = os.path.join(THU_MUC, 'giamsat.pyw')
 FILE_GOI_PYTHON = os.path.join(THU_MUC, 'goi_hoc_sinh', 'python_hocsinh.zip')
+FILE_CAI_DAT = os.path.join(THU_MUC, 'caidat.json')
+LINK_CLOUDFLARED = 'https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe'
 FILE_TRANG_THAY = os.path.join(THU_MUC, 'trangthay.html')
 THU_MUC_KET_QUA = os.path.join(THU_MUC, 'ketqua')
 
@@ -86,7 +91,7 @@ ma_cua = {}               # ten -> ma
 quy_dinh = {}
 quy_dinh_ver = ''
 ma_bam_goc = ''
-sai_ma = {}               # ten -> [so_lan, khoa_den]
+sai_ma = {}               # ip -> [so_lan_sai, khoa_den]
 token_cua = {}            # token -> ten
 trang_thai = {}
 co_thay_doi = False
@@ -159,7 +164,7 @@ def doc_van_ban(duong_dan):
 def tao_ma(da_co):
     r = random.SystemRandom()
     while True:
-        m = '%04d' % r.randint(0, 9999)
+        m = '%06d' % r.randint(0, 999999)
         if m not in da_co:
             da_co.add(m)
             return m
@@ -372,36 +377,52 @@ def thong_tin_buoi():
     return {'buoi': b['trang_thai'], 'link': b.get('link', ''), 'chu_ky': CHU_KY_GUI}
 
 
+def tim_theo_ma(ma, ip, now):
+    """Tìm học sinh theo mã vào bài. Một máy (IP) nhập sai nhiều lần sẽ bị khoá tạm để chống dò mã."""
+    s = sai_ma.get(ip)
+    if s and s[1] > now:
+        return None, 'Máy em nhập sai mã quá nhiều lần. Chờ %d giây rồi thử lại.' % (s[1] - now + 1)
+    ma = ''.join(ch for ch in str(ma) if not ch.isspace())
+    ten = next((t for t, m in danh_sach if m == ma), None) if ma else None
+    if not ten:
+        s = sai_ma.setdefault(ip, [0, 0])
+        s[0] += 1
+        if s[0] >= SO_LAN_SAI_MA:
+            s[0] = 0
+            s[1] = now + GIAY_KHOA_SAI_MA
+            in_ra('!! Máy %s nhập sai mã %d lần, khoá %d giây.' % (ip, SO_LAN_SAI_MA, GIAY_KHOA_SAI_MA))
+        return None, 'Sai mã vào bài. Em kiểm tra lại mã thầy phát.'
+    sai_ma.pop(ip, None)
+    return ten, None
+
+
+def xu_ly_kiem_tra_ma(body, ip):
+    """Bước 1 khi đăng nhập: cho biết mã là của em nào để em xác nhận."""
+    with khoa:
+        if trang_thai['buoi']['trang_thai'] == 'ket_thuc':
+            return loi('Buổi thi đã kết thúc, không vào được nữa.')
+        ten, e = tim_theo_ma(body.get('ma', ''), ip, time.time())
+        return {'ok': True, 'ten': ten} if ten else loi(e)
+
+
 def xu_ly_vao(body, ip):
-    ten = ' '.join(str(body.get('ten', '')).split())
-    ma = str(body.get('ma', '')).strip()
     may = str(body.get('may', ''))[:80]
     now = time.time()
     with khoa:
         if trang_thai['buoi']['trang_thai'] == 'ket_thuc':
             return loi('Buổi thi đã kết thúc, không vào được nữa.')
-        ma_dung = ma_cua.get(ten)
-        if ma_dung is None:
-            return loi('Không có tên này trong danh sách lớp.')
-        s = sai_ma.get(ten)
-        if s and s[1] > now:
-            return loi('Em nhập sai mã quá nhiều lần. Chờ %d giây rồi thử lại.' % (s[1] - now + 1))
-        if ma != ma_dung:
-            s = sai_ma.setdefault(ten, [0, 0])
-            s[0] += 1
-            if s[0] >= SO_LAN_SAI_MA:
-                s[0] = 0
-                s[1] = now + GIAY_KHOA_SAI_MA
-                hs = trang_thai['hoc_sinh'][ten]
-                ghi(hs, 'canh_bao', 'Nhập sai mã %d lần liên tiếp từ máy %s (IP %s)' % (SO_LAN_SAI_MA, may, ip))
-            return loi('Sai mã vào bài. Em kiểm tra lại mã thầy phát.')
-        sai_ma.pop(ten, None)
+        ten, e = tim_theo_ma(body.get('ma', ''), ip, now)
+        if not ten:
+            return loi(e)
+        ten_gui = ' '.join(str(body.get('ten', '')).split())
+        if ten_gui and ten_gui != ten:
+            return loi('Mã này không phải của em. Em kiểm tra lại mã thầy phát.')
         hs = trang_thai['hoc_sinh'][ten]
         dang_hoat_dong = (hs['token'] and hs['lan_cuoi'] and not hs['da_tat']
                           and now - hs['lan_cuoi'] < GIAY_MAT_TIN_HIEU)
         if dang_hoat_dong and hs['may'] != may:
-            ghi(hs, 'canh_bao', 'Máy khác (%s, IP %s) thử vào bằng tên này trong lúc em đang làm bài' % (may, ip))
-            return loi('Tên này đang được dùng trên máy khác. Em báo thầy.')
+            ghi(hs, 'canh_bao', 'Máy khác (%s, IP %s) thử vào bằng mã của em trong lúc em đang làm bài' % (may, ip))
+            return loi('Mã này đang được dùng trên máy khác. Em báo thầy.')
         vao_lai = hs['token'] is not None
         if hs['token']:
             token_cua.pop(hs['token'], None)
@@ -537,6 +558,7 @@ def tong_quan():
             'buoi': b, 'dia_chi': dia_chi_ip(), 'cong': CONG_WEB,
             'hoc_sinh': ds, 'su_kien': trang_thai['su_kien'][-80:][::-1],
             'quy_dinh': quy_dinh, 'giay_mat_tin_hieu': GIAY_MAT_TIN_HIEU,
+            'internet': duong_ham.thong_tin(),
         }
 
 
@@ -704,11 +726,10 @@ def thoat_html(s):
 
 
 def trang_in_ma():
-    ip = dia_chi_ip()
-    dia_chi = ('%s:%d' % (ip[0], CONG_WEB)) if ip else '(xem trên trang của thầy)'
     the = ''.join(
         '<div class="the"><div class="t">%s</div><div class="m">Mã vào bài: <b>%s</b></div>'
-        '<div class="g">Máy thầy: %s</div></div>' % (thoat_html(t), thoat_html(m), thoat_html(dia_chi))
+        '<div class="g">Chỉ cần nhập mã này. Địa chỉ máy thầy: thầy gửi trước giờ thi.</div></div>'
+        % (thoat_html(t), thoat_html(m))
         for t, m in danh_sach)
     return ('<!doctype html><html lang="vi"><head><meta charset="utf-8"><title>In mã vào bài</title>'
             '<style>body{font-family:"Segoe UI",Arial,sans-serif;margin:16px;color:#111}'
@@ -737,7 +758,8 @@ a.p{color:#0b4f9c;font-weight:600}li{margin:6px 0;line-height:1.5}.phu{color:#5b
 <li>Mở thư mục <b>Tải xuống</b>, bấm chuột phải vào <b>GiamSat.zip</b> → <b>Extract All</b> (Giải nén tất cả) → <b>Extract</b>.</li>
 <li>Mở thư mục <b>GiamSat</b> vừa giải nén, bấm đúp vào <b>Chay giam sat</b>.
 Nếu Windows hỏi, bấm <b>Run</b> / <b>Chạy</b>.</li>
-<li>Chọn tên, nhập mã thầy phát, bấm <b>Vào làm bài</b>. Không đóng cửa sổ giám sát trong giờ thi.</li></ol>
+<li>Nếu chương trình hỏi địa chỉ máy thầy: dán địa chỉ thầy gửi rồi bấm <b>Kết nối</b>.</li>
+<li>Nhập mã thầy phát, bấm <b>Vào làm bài</b>, kiểm tra đúng tên mình rồi bấm <b>Đúng, vào làm bài</b>. Không đóng cửa sổ giám sát trong giờ thi.</li></ol>
 <h2>Máy em ĐÃ cài Python</h2>
 <p>Có thể tải gói ở trên, hoặc chỉ tải 1 file: <a class="p" href="/taive/giamsat.pyw" download>giamsat.pyw</a>
 rồi bấm đúp vào file đó (không mở được thì chuột phải → <b>Open with</b> → <b>Python</b>).</p>
@@ -761,9 +783,10 @@ BAT_CHAY = (
 HUONG_DAN_HOC_SINH = """CHƯƠNG TRÌNH GIÁM SÁT PHÒNG THI – HƯỚNG DẪN CHO HỌC SINH
 
 1. Bấm đúp vào file  "Chay giam sat"  (nếu Windows hỏi thì bấm Run / Chạy).
-2. Chọn tên của em, nhập mã thầy phát, bấm "Vào làm bài".
-3. KHÔNG đóng cửa sổ giám sát trong giờ thi.
-4. Chỉ dùng: Code::Blocks, Python IDLE, Notepad, Chrome (trang VNOJ).
+2. Nếu được hỏi địa chỉ máy thầy: dán địa chỉ thầy gửi (qua Zalo) rồi bấm "Kết nối".
+3. Nhập mã thầy phát, bấm "Vào làm bài", kiểm tra đúng tên mình rồi bấm "Đúng, vào làm bài".
+4. KHÔNG đóng cửa sổ giám sát trong giờ thi.
+5. Chỉ dùng: Code::Blocks, Python IDLE, Notepad, Chrome (trang VNOJ).
    Mở chương trình khác sẽ bị cảnh báo và báo cho thầy.
 
 Thư mục "python" bên trong là Python chạy kèm (không cần cài), đừng xoá.
@@ -808,6 +831,227 @@ def tao_goi_hoc_sinh(may_chu):
 # ----------------------------------------------------------------------------
 # Mạng
 # ----------------------------------------------------------------------------
+def doc_cai_dat():
+    try:
+        return json.loads(doc_van_ban(FILE_CAI_DAT))
+    except (OSError, ValueError):
+        return {}
+
+
+def luu_cai_dat(**kw):
+    cd = doc_cai_dat()
+    cd.update(kw)
+    try:
+        ghi_file_an_toan(FILE_CAI_DAT, json.dumps(cd, ensure_ascii=False, indent=2))
+    except OSError:
+        pass
+
+
+def gan_vao_job(p):
+    """Windows: gắn tiến trình con vào 'job' để nó tự tắt khi máy thầy tắt (kể cả khi đóng cửa sổ đen)."""
+    if os.name != 'nt':
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class IO_COUNTERS(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_ulonglong) for n in ('a', 'b', 'c', 'd', 'e', 'f')]
+
+        class BASIC(ctypes.Structure):
+            _fields_ = [('PerProcessUserTimeLimit', ctypes.c_longlong), ('PerJobUserTimeLimit', ctypes.c_longlong),
+                        ('LimitFlags', wintypes.DWORD), ('MinimumWorkingSetSize', ctypes.c_size_t),
+                        ('MaximumWorkingSetSize', ctypes.c_size_t), ('ActiveProcessLimit', wintypes.DWORD),
+                        ('Affinity', ctypes.c_size_t), ('PriorityClass', wintypes.DWORD),
+                        ('SchedulingClass', wintypes.DWORD)]
+
+        class EXTENDED(ctypes.Structure):
+            _fields_ = [('BasicLimitInformation', BASIC), ('IoInfo', IO_COUNTERS),
+                        ('ProcessMemoryLimit', ctypes.c_size_t), ('JobMemoryLimit', ctypes.c_size_t),
+                        ('PeakProcessMemoryUsed', ctypes.c_size_t), ('PeakJobMemoryUsed', ctypes.c_size_t)]
+
+        k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+        k32.CreateJobObjectW.restype = wintypes.HANDLE
+        job = k32.CreateJobObjectW(None, None)
+        info = EXTENDED()
+        info.BasicLimitInformation.LimitFlags = 0x2000          # KILL_ON_JOB_CLOSE
+        k32.SetInformationJobObject(wintypes.HANDLE(job), 9, ctypes.byref(info), ctypes.sizeof(info))
+        k32.AssignProcessToJobObject(wintypes.HANDLE(job), wintypes.HANDLE(int(p._handle)))
+        return job                                              # giữ lại, đừng đóng
+    except Exception:
+        return None
+
+
+class DuongHam:
+    """Đường hầm Cloudflare: cho học sinh ở mạng khác (ở nhà) kết nối tới máy thầy qua Internet."""
+
+    def __init__(self):
+        self.khoa = threading.Lock()
+        self.trang_thai = 'tat'       # tat | tai | dang_bat | chay | loi
+        self.url = ''
+        self.thong_bao = ''
+        self.da_kiem_tra = False
+        self.muon_bat = False
+        self.tien_trinh = None
+        self.job = None
+        self.luong = None
+
+    def _dat(self, trang_thai=None, **kw):
+        with self.khoa:
+            if trang_thai:
+                self.trang_thai = trang_thai
+            for k, v in kw.items():
+                setattr(self, k, v)
+
+    def thong_tin(self):
+        with self.khoa:
+            return {'trang_thai': self.trang_thai, 'url': self.url, 'thong_bao': self.thong_bao,
+                    'da_kiem_tra': self.da_kiem_tra, 'co_chuong_trinh': bool(self.duong_dan())}
+
+    @staticmethod
+    def duong_dan():
+        p = os.environ.get('CODEGUARD_CLOUDFLARED')
+        if p:
+            return p
+        p = os.path.join(THU_MUC, 'cloudflared.exe' if os.name == 'nt' else 'cloudflared')
+        if os.path.exists(p):
+            return p
+        return shutil.which('cloudflared') or ''
+
+    def bat(self):
+        luu_cai_dat(internet=True)
+        with self.khoa:
+            self.muon_bat = True
+            if self.luong and self.luong.is_alive():
+                return {'ok': True}
+            self.luong = threading.Thread(target=self._chay, daemon=True)
+            self.luong.start()
+        return {'ok': True}
+
+    def tat(self):
+        luu_cai_dat(internet=False)
+        self.muon_bat = False
+        self._dung()
+        self._dat('tat', url='', thong_bao='', da_kiem_tra=False)
+        return {'ok': True}
+
+    def _dung(self):
+        p = self.tien_trinh
+        if p and p.poll() is None:
+            try:
+                p.terminate()
+                p.wait(5)
+            except Exception:
+                try:
+                    p.kill()
+                except Exception:
+                    pass
+
+    def _tai_chuong_trinh(self):
+        dich = os.path.join(THU_MUC, 'cloudflared.exe')
+        tam = dich + '.tam'
+        try:
+            with urllib.request.urlopen(LINK_CLOUDFLARED, timeout=30) as r, open(tam, 'wb') as f:
+                tong = int(r.headers.get('Content-Length') or 0)
+                da = 0
+                while True:
+                    khoi = r.read(256 * 1024)
+                    if not khoi:
+                        break
+                    f.write(khoi)
+                    da += len(khoi)
+                    self._dat(thong_bao='Đang tải chương trình đường hầm của Cloudflare (chỉ lần đầu)… %s'
+                              % (('%d%%' % (da * 100 // tong)) if tong else '%d MB' % (da // 1048576)))
+            if os.path.getsize(tam) < 5 * 1048576:
+                raise OSError('file tải về không đúng')
+            os.replace(tam, dich)
+            return True
+        except Exception as e:
+            try:
+                os.remove(tam)
+            except OSError:
+                pass
+            self._dat('loi', thong_bao='Không tải được chương trình đường hầm (%s). Kiểm tra Internet rồi bấm Bật lại.' % e)
+            return False
+
+    def _kiem_tra(self, url):
+        """Thử mở địa chỉ Internet như một học sinh, để chắc chắn học sinh vào được."""
+        for _ in range(15):
+            if not self.muon_bat or self.url != url:
+                return
+            try:
+                with urllib.request.urlopen(url + '/api/danhsach', timeout=10) as r:
+                    if json.loads(r.read().decode('utf-8')).get('ok'):
+                        self._dat(da_kiem_tra=True, thong_bao='Đã kiểm tra: học sinh truy cập được.')
+                        in_ra('>> Đã kiểm tra: địa chỉ Internet hoạt động.')
+                        return
+            except Exception:
+                pass
+            time.sleep(4)
+        self._dat(thong_bao='Chưa tự kiểm tra được địa chỉ này. Thầy thử mở nó bằng điện thoại (dùng 4G) để chắc chắn.')
+
+    def _chay(self):
+        while self.muon_bat:
+            exe = self.duong_dan()
+            if not exe:
+                if os.name != 'nt':
+                    self._dat('loi', thong_bao='Không tìm thấy chương trình cloudflared.')
+                    self.muon_bat = False
+                    return
+                self._dat('tai', thong_bao='Đang tải chương trình đường hầm của Cloudflare (chỉ lần đầu)…')
+                if not self._tai_chuong_trinh():
+                    self.muon_bat = False
+                    return
+                exe = self.duong_dan()
+            self._dat('dang_bat', url='', da_kiem_tra=False, thong_bao='Đang mở đường hầm ra Internet…')
+            try:
+                p = subprocess.Popen(
+                    [exe, 'tunnel', '--no-autoupdate', '--url', 'http://127.0.0.1:%d' % CONG_WEB],
+                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    creationflags=(0x08000000 if os.name == 'nt' else 0),      # không hiện cửa sổ
+                    text=True, encoding='utf-8', errors='replace', bufsize=1)
+            except OSError as e:
+                self._dat('loi', thong_bao='Không chạy được chương trình đường hầm: %s' % e)
+                self.muon_bat = False
+                return
+            self.tien_trinh = p
+            self.job = gan_vao_job(p)
+            dong_cuoi = ''
+            url = ''
+            for dong in p.stdout:
+                dong = dong.strip()
+                if dong:
+                    dong_cuoi = dong
+                m = re.search(r'https://[-a-z0-9]+\.trycloudflare\.com', dong)
+                if m and not url:
+                    url = m.group(0)
+                    self._dat(url=url)
+                if url and 'Registered tunnel connection' in dong and self.trang_thai != 'chay':
+                    self._dat('chay', thong_bao='Đang kiểm tra địa chỉ…')
+                    in_ra('>> CHẾ ĐỘ INTERNET: học sinh kết nối tới  %s' % url)
+                    threading.Thread(target=self._kiem_tra, args=(url,), daemon=True).start()
+            p.wait()
+            if not self.muon_bat:
+                break
+            chi_tiet = re.sub(r'^\S+Z\s+(ERR|INF|WRN)\s+', '', dong_cuoi)[-160:]
+            if self.trang_thai == 'chay':
+                self._dat('loi', url='', da_kiem_tra=False,
+                          thong_bao='Đường hầm bị ngắt, đang mở lại. Địa chỉ sẽ ĐỔI: thầy gửi lại địa chỉ mới cho học sinh. '
+                                    '(Chi tiết: %s)' % chi_tiet)
+                in_ra('!! Đường hầm Internet bị ngắt, đang mở lại…')
+                time.sleep(5)
+            else:
+                self._dat('loi', url='', da_kiem_tra=False,
+                          thong_bao='Chưa mở được đường hầm: máy thầy chưa kết nối được tới Cloudflare. Đang thử lại… '
+                                    'Thầy kiểm tra Internet của máy thầy, hoặc tạm tắt phần mềm diệt virus/tường lửa '
+                                    'đang chặn cloudflared.exe. (Chi tiết: %s)' % chi_tiet)
+                in_ra('!! Chưa mở được đường hầm Internet, thử lại sau 10 giây…')
+                time.sleep(10)
+
+
+duong_ham = DuongHam()
+
+
 _ip_cache = [0, []]
 
 
@@ -868,19 +1112,39 @@ class XuLy(BaseHTTPRequestHandler):
             raise ValueError('sai dạng')
         return obj
 
+    def qua_duong_ham(self):
+        """Yêu cầu đến từ Internet qua đường hầm Cloudflare (Cloudflare luôn thêm các header này)."""
+        return any(self.headers.get(h) for h in ('Cf-Connecting-Ip', 'Cf-Ray', 'X-Forwarded-For', 'Cdn-Loop'))
+
+    def ip_that(self):
+        ip = self.client_address[0]
+        if ip in ('127.0.0.1', '::1') and self.qua_duong_ham():
+            goc = self.headers.get('Cf-Connecting-Ip') or (self.headers.get('X-Forwarded-For') or '').split(',')[0]
+            return (goc.strip() or ip)[:45]
+        return ip
+
     def la_thay(self):
-        """Chỉ máy thầy (mở bằng localhost) mới được dùng trang quản lý."""
+        """Chỉ máy thầy (mở bằng localhost) mới được dùng trang quản lý. Người từ Internet luôn bị chặn."""
         ip = self.client_address[0]
         host = (self.headers.get('Host') or '').rsplit(':', 1)[0].strip('[]').lower()
-        return ip in ('127.0.0.1', '::1') and host in ('localhost', '127.0.0.1', '::1')
+        return (ip in ('127.0.0.1', '::1') and host in ('localhost', '127.0.0.1', '::1')
+                and not self.qua_duong_ham())
 
-    def dia_chi_cho_hoc_sinh(self):
+    def dia_chi_cho_hoc_sinh(self, mang=''):
         """Địa chỉ máy thầy để ghi sẵn vào chương trình giám sát."""
+        url = duong_ham.thong_tin()['url']
+        if self.qua_duong_ham():
+            host = self.headers.get('X-Forwarded-Host') or self.headers.get('Host') or ''
+            if host.endswith('.trycloudflare.com'):
+                return 'https://' + host
+            return url or ('https://' + host)
+        if mang == 'internet' and url:
+            return url
         host = self.headers.get('Host') or ''
         if host and not host.startswith(('localhost', '127.')):
-            return host if ':' in host else host + ':80'
+            return 'http://' + (host if ':' in host else host + ':80')
         ips = dia_chi_ip()      # thầy tải trên chính máy mình: dùng địa chỉ LAN
-        return ('%s:%d' % (ips[0], CONG_WEB)) if ips else ''
+        return ('http://%s:%d' % (ips[0], CONG_WEB)) if ips else ''
 
     def cam(self):
         self.gui(403, 'text/plain; charset=utf-8', 'Trang này chỉ mở được trên máy thầy (http://localhost:%d)' % CONG_WEB)
@@ -890,13 +1154,13 @@ class XuLy(BaseHTTPRequestHandler):
         p = u.path
         q = parse_qs(u.query)
         if p == '/api/danhsach':
-            with khoa:
-                self.gui_json({'ok': True, 'ten': [t for t, _ in danh_sach],
+            with khoa:      # không gửi danh sách tên: trang này có thể mở từ Internet
+                self.gui_json({'ok': True, 'codeguard': 1,
                                'buoi': trang_thai['buoi']['trang_thai'], 'phien_ban': PHIEN_BAN})
             return
         if p == '/taive/giamsat.pyw':
             try:
-                nd = ma_nguon_giam_sat(self.dia_chi_cho_hoc_sinh())
+                nd = ma_nguon_giam_sat(self.dia_chi_cho_hoc_sinh((q.get('mang') or [''])[0]))
             except OSError:
                 self.gui(404, 'text/plain; charset=utf-8', 'Không thấy giamsat.pyw')
                 return
@@ -905,7 +1169,7 @@ class XuLy(BaseHTTPRequestHandler):
             return
         if p == '/taive/GiamSat.zip':
             try:
-                du_lieu = tao_goi_hoc_sinh(self.dia_chi_cho_hoc_sinh())
+                du_lieu = tao_goi_hoc_sinh(self.dia_chi_cho_hoc_sinh((q.get('mang') or [''])[0]))
             except (OSError, zipfile.BadZipFile) as e:
                 self.gui(404, 'text/plain; charset=utf-8',
                          'Không tạo được gói (thiếu goi_hoc_sinh/python_hocsinh.zip?): %s' % e)
@@ -947,8 +1211,11 @@ class XuLy(BaseHTTPRequestHandler):
         except (ValueError, UnicodeDecodeError):
             self.gui_json(loi('Dữ liệu gửi lên không hợp lệ'), 400)
             return
+        if p == '/api/kiemtrama':
+            self.gui_json(xu_ly_kiem_tra_ma(body, self.ip_that()))
+            return
         if p == '/api/vao':
-            self.gui_json(xu_ly_vao(body, self.client_address[0]))
+            self.gui_json(xu_ly_vao(body, self.ip_that()))
             return
         if p == '/api/tin':
             self.gui_json(xu_ly_tin(body))
@@ -965,6 +1232,7 @@ class XuLy(BaseHTTPRequestHandler):
             '/api/datlai': lambda: dat_lai(str(body.get('ten', ''))),
             '/api/link': lambda: dat_link(body.get('link')),
             '/api/luuketqua': lambda: {'ok': True, 'thu_muc': luu_ket_qua()},
+            '/api/internet': lambda: duong_ham.bat() if body.get('bat') else duong_ham.tat(),
         }.get(p)
         if not viec:
             self.gui_json(loi('Không có chức năng này'), 404)
@@ -1055,6 +1323,9 @@ def main(mo_trinh_duyet=True):
     in_ra('=' * 64)
     if not danh_sach:
         in_ra('  !! danhsach.txt đang trống. Thầy ghi tên học sinh vào rồi chạy lại chương trình.')
+    if doc_cai_dat().get('internet'):
+        in_ra('  Chế độ Internet: đang bật đường hầm… (địa chỉ hiện trên trang theo dõi)')
+        duong_ham.bat()
     if mo_trinh_duyet:
         threading.Timer(1.0, lambda: webbrowser.open('http://localhost:%d' % CONG_WEB)).start()
     try:
@@ -1062,6 +1333,8 @@ def main(mo_trinh_duyet=True):
     except KeyboardInterrupt:
         pass
     finally:
+        duong_ham.muon_bat = False
+        duong_ham._dung()
         luu_neu_can(True)
         in_ra('Đã dừng máy thầy.')
 

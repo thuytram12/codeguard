@@ -17,6 +17,10 @@ Khi học sinh mở chương trình khác (trang web khác, Zalo, Word, cmd…):
 
 > Không dùng Safe Exam Browser nữa, nên Code::Blocks và Python biên dịch, chạy bình thường.
 
+**Hai cách thi:**
+- **Chung mạng** (phòng máy, cùng WiFi/LAN với máy thầy): học sinh tự tìm thấy máy thầy. Làm theo mục A → D.
+- **Khác mạng** (học sinh ở nhà): bật **Chế độ Internet** trên trang của thầy. Xem thêm **mục H**.
+
 ---
 
 ## Các file
@@ -31,6 +35,7 @@ Khi học sinh mở chương trình khác (trang web khác, Zalo, Word, cmd…):
 | `mo_tuong_lua.bat` | Máy thầy | Mở tường lửa (chạy 1 lần) |
 | `giamsat.pyw` | **Máy học sinh** | Chương trình giám sát |
 | `goi_hoc_sinh/` | Máy thầy | Python chạy kèm, dùng để tạo gói `GiamSat.zip` cho máy học sinh **chưa cài Python** |
+| `cloudflared.exe` | Máy thầy | *Tự tải về lần đầu bật Chế độ Internet* (chương trình đường hầm của Cloudflare) |
 
 Máy thầy cần Python (không cần cài thêm thư viện nào). **Máy học sinh không cần cài Python.**
 
@@ -44,7 +49,7 @@ Máy thầy cần Python (không cần cài thêm thư viện nào). **Máy họ
 3. Bấm chuột phải vào `mo_tuong_lua.bat` → **Run as administrator** → chờ báo "Da mo tuong lua" rồi bấm phím bất kỳ.
 4. Bấm đúp `chay_may_thay.bat`. Một cửa sổ đen hiện ra và trình duyệt tự mở trang theo dõi.
    - Nếu Windows hỏi *"Allow access"*, tích **cả hai ô** (Private và Public) rồi bấm **Allow**.
-   - Mở lại `danhsach.txt` sẽ thấy mỗi em đã có mã, ví dụ `Nguyễn Văn An;4821`.
+   - Mở lại `danhsach.txt` sẽ thấy mỗi em đã có **mã 6 chữ số**, ví dụ `Nguyễn Văn An;482913`. Danh sách cũ có mã 4 số vẫn dùng được; bấm **Tạo mã mới** nếu muốn đổi hết sang 6 số (bảo mật hơn khi thi qua Internet).
 5. Trên trang theo dõi, bấm **🖨 In mã vào bài**, in ra, cắt và phát cho từng em. Mã giữ nguyên cho các buổi sau, trừ khi thầy bấm **Tạo mã mới**.
 
 ### Trên máy học sinh (không cần cài Python)
@@ -68,8 +73,8 @@ Cả hai cách đều **ghi sẵn địa chỉ máy thầy** vào gói, học si
 2. Ghi lên bảng **địa chỉ máy thầy** hiện ở đầu trang theo dõi, ví dụ `192.168.1.5`.
 3. Dán link kỳ thi VNOJ vào ô **Link kỳ thi VNOJ** rồi bấm **Lưu link**. Máy học sinh sẽ có nút "Mở trang đề VNOJ".
 4. Học sinh mở thư mục `GiamSat` và bấm đúp **`Chay giam sat`**. Nếu Windows hỏi thì bấm **Run / Chạy**.
-   - Chương trình kết nối máy thầy. Nếu không được, em gõ địa chỉ trên bảng rồi bấm **Kết nối**.
-   - Em chọn tên, nhập mã thầy phát, bấm **Vào làm bài**.
+   - Chương trình kết nối máy thầy. Nếu không được, em gõ (hoặc dán) địa chỉ thầy gửi rồi bấm **Kết nối**.
+   - Em **nhập mã vào bài** (không cần chọn tên), bấm **Vào làm bài**. Máy hiện tên của em, em bấm **Đúng, vào làm bài**.
 5. Trên trang theo dõi, chờ đủ học sinh có trạng thái **"Đã vào – chờ"**.
 6. Bấm **▶ Bắt đầu buổi thi**. Từ lúc này mọi lần rời khỏi chương trình được phép đều bị tính là vi phạm. Chrome trên máy học sinh tự mở trang đề.
 
@@ -87,7 +92,7 @@ Cả hai cách đều **ghi sẵn địa chỉ máy thầy** vào gói, học si
 - **Bấm vào tên một em** để xem toàn bộ nhật ký của em đó.
 - Tích **"Kêu khi có vi phạm"** để máy thầy kêu bíp mỗi khi có vi phạm mới.
 - Tích **"Xếp vi phạm lên đầu"** để đưa các em có vấn đề lên trên.
-- Một em đổi máy giữa giờ, hoặc bị báo *"Tên này đang được dùng trên máy khác"*: bấm vào tên em → **Cho đăng nhập lại**.
+- Một em đổi máy giữa giờ, hoặc bị báo *"Mã này đang được dùng trên máy khác"*: bấm vào tên em → **Cho đăng nhập lại**.
 
 ## D. Cuối giờ
 
@@ -113,7 +118,9 @@ Cả hai cách đều **ghi sẵn địa chỉ máy thầy** vào gói, học si
 | Bấm `Chay giam sat` hiện chữ "CHUA GIAI NEN" | Em đang chạy thẳng trong file zip. Chuột phải vào `GiamSat.zip` → **Extract All**, rồi chạy trong thư mục `GiamSat` vừa giải nén |
 | Bấm `Chay giam sat` thấy cửa sổ đen chớp rồi tắt | Bình thường. Cửa sổ giám sát sẽ hiện sau 1–3 giây |
 | Bấm đúp `giamsat.pyw` không mở (máy có Python) | Chuột phải → **Open with** → **Python**, hoặc dùng gói `GiamSat.zip` |
-| Báo "Sai mã vào bài" | Kiểm tra lại mã. Sai 5 lần liên tiếp sẽ bị khoá 60 giây |
+| Báo "Sai mã vào bài" | Kiểm tra lại mã. Một máy sai 5 lần liên tiếp sẽ bị khoá 3 phút |
+| Chế độ Internet báo "Chưa mở được đường hầm" | Kiểm tra Internet của máy thầy. Nếu phần mềm diệt virus/tường lửa hỏi về `cloudflared.exe` thì bấm **Cho phép** |
+| Học sinh ở nhà không kết nối được | Kiểm tra em dùng đúng **địa chỉ của buổi hôm nay** (địa chỉ đổi mỗi lần bật lại). Thầy thử mở địa chỉ đó bằng điện thoại dùng 4G |
 | Bảng hiện "Giám sát bị sửa/khác bản" | File `giamsat.pyw` của em khác bản của thầy: bị sửa, hoặc là bản cũ. Cho em tải lại `GiamSat.zip` từ máy thầy |
 | Muốn cho phép thêm chương trình (ví dụ Dev-C++) | Xem mục F |
 
@@ -139,3 +146,32 @@ Tên tiến trình (`.exe`) của một chương trình: mở **Task Manager** �
 - Nếu em tắt chương trình giám sát hoặc tắt mạng, thầy thấy ngay trạng thái **Mất tín hiệu** hoặc **Tự đóng giám sát**.
 - Trang theo dõi và các nút điều khiển **chỉ mở được trên chính máy thầy** (`http://localhost:8765`). Học sinh gõ địa chỉ máy thầy chỉ thấy trang tải chương trình.
 - Chrome được nhận là "đang ở VNOJ" dựa vào **tiêu đề trang** có chữ "VNOJ" hoặc "VNOI".
+- Danh sách tên học sinh **không hiện ra ngoài**: học sinh chỉ nhập mã, máy thầy mới cho biết mã đó là của em nào.
+
+---
+
+## H. Thi qua Internet (học sinh ở nhà, khác mạng với máy thầy)
+
+Máy thầy cần **luôn bật và có Internet** trong giờ thi. Không cần cấu hình modem hay thuê máy chủ.
+
+**Lần đầu:**
+1. Chạy máy thầy như bình thường (`chay_may_thay.bat`).
+2. Trên trang theo dõi, bấm **🌐 Bật chế độ Internet**. Lần đầu máy tự tải chương trình đường hầm `cloudflared.exe` của Cloudflare (khoảng 55 MB, có chữ ký số của Cloudflare). Nếu Windows hoặc phần mềm diệt virus hỏi thì bấm **Cho phép**.
+3. Sau 10–30 giây, khung **Chế độ Internet** chuyển màu xanh, hiện địa chỉ dạng `https://abc-xyz.trycloudflare.com` và dòng *"Đã kiểm tra: học sinh truy cập được"*.
+
+**Mỗi buổi thi:**
+1. Chạy máy thầy. Chế độ Internet **tự bật lại** nếu lần trước thầy để bật.
+2. Bấm **📋 Chép tin nhắn gửi Zalo** rồi dán vào nhóm Zalo của lớp. Tin nhắn có sẵn địa chỉ và hướng dẫn.
+3. Học sinh:
+   - **Chưa có chương trình:** mở Chrome, vào địa chỉ thầy gửi, bấm **Tải GiamSat.zip**, giải nén, bấm đúp **Chay giam sat**.
+   - **Đã có chương trình từ buổi trước:** bấm đúp **Chay giam sat**, dán địa chỉ mới vào ô địa chỉ, bấm **Kết nối**.
+   - Nhập mã vào bài → bấm **Đúng, vào làm bài**.
+4. Thầy bấm **▶ Bắt đầu buổi thi** như bình thường.
+
+**Lưu ý:**
+- **Địa chỉ đổi mỗi lần** thầy chạy lại máy thầy hoặc bật lại Chế độ Internet. Luôn gửi địa chỉ của buổi hôm nay.
+- Nếu đường hầm bị ngắt giữa giờ (mạng nhà thầy chập chờn), máy thầy tự mở lại sau vài giây nhưng **địa chỉ sẽ đổi**: trang theo dõi báo rõ, thầy gửi lại địa chỉ mới.
+- Có thể gửi luôn gói cho học sinh qua Zalo: bấm **⬇ Gói cho học sinh (Internet)** để lưu `GiamSat.zip` (đã ghi sẵn địa chỉ hôm nay).
+- Trang theo dõi và mọi nút điều khiển **không mở được từ Internet**, chỉ mở được trên máy thầy.
+- Khi đóng cửa sổ máy thầy, đường hầm cũng tự tắt.
+- Thi ở phòng máy chung mạng thì vẫn dùng như cũ, không cần bật Chế độ Internet (bật cũng không sao).
